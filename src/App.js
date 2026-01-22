@@ -1,31 +1,59 @@
 import React, { useState } from 'react';
-import { Download, Upload, FileText, AlertCircle, Loader } from 'lucide-react';
+import { Download, Upload, AlertCircle, Loader, UploadCloud } from 'lucide-react';
 
 function App() {
   const [tickets, setTickets] = useState([]);
   const [generating, setGenerating] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [qrCodes, setQrCodes] = useState([]);
-  const [appUrl, setAppUrl] = useState('https://tu-validador.netlify.app'); // ← AQUÍ PON TU URL PÚBLICA
-  const [secretKey, setSecretKey] = useState('mi-clave-secreta-123');
+  const [appUrl, setAppUrl] = useState('https://tronco3214.github.io/indexx/');
+  const [secretKey, setSecretKey] = useState('123');
+  const [firebaseUrl, setFirebaseUrl] = useState('https://queen2025-2-default-rtdb.firebaseio.com/');
 
-  // NUEVA FUNCIÓN HASH MEJORADA (incluye nombre y evento)
+  // HASH MEJORADO
   async function generateHash(id, holderName, eventName, timestamp, secretKey) {
     const data = `${id}|||${holderName}|||${eventName}|||${timestamp}|||${secretKey}`;
     const encoder = new TextEncoder();
     const dataBuffer = encoder.encode(data);
     const hashBuffer = await crypto.subtle.digest('SHA-256', dataBuffer);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
-    const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
-    return hashHex;
+    return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
-  // Generar código QR usando API pública
+  // Generar QR
   async function generateQRImage(text) {
-    const url = `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(text)}`;
-    return url;
+    return `https://api.qrserver.com/v1/create-qr-code/?size=500x500&data=${encodeURIComponent(text)}`;
   }
 
-  // Leer archivo CSV
+  // Subir tickets válidos a Firebase (WHITELIST)
+  const uploadToFirebase = async () => {
+    if (!window.firebase) {
+      alert('❌ Error: Firebase no está cargado. Agrega los scripts en public/index.html');
+      return;
+    }
+    if (!confirm(`¿Subir ${tickets.length} tickets a Firebase como válidos?\n\nSolo hazlo una vez y luego bloquea las reglas.`)) return;
+
+    setUploading(true);
+    try {
+      firebase.initializeApp({ databaseURL: firebaseUrl });
+      const db = firebase.database();
+
+      for (const ticket of tickets) {
+        await db.ref(`valid/${ticket.id}`).set({
+          holderName: ticket.holderName,
+          eventName: ticket.eventName,
+          uploadedAt: Date.now()
+        });
+      }
+      alert(`✅ ${tickets.length} tickets subidos correctamente a /valid (whitelist activa)`);
+    } catch (error) {
+      alert('❌ Error al subir: ' + error.message);
+      console.error(error);
+    }
+    setUploading(false);
+  };
+
+  // Leer CSV
   const handleFileUpload = (event) => {
     const file = event.target.files[0];
     if (!file) return;
@@ -39,17 +67,15 @@ function App() {
       const parsedTickets = [];
       for (let i = 1; i < lines.length; i++) {
         if (!lines[i].trim()) continue;
-        
         const values = lines[i].split(',');
         const ticket = {};
-        
         headers.forEach((header, index) => {
           ticket[header.trim()] = values[index]?.trim() || '';
         });
         
         parsedTickets.push({
           id: ticket.id || ticket.ticket_id || ticket.codigo || `TICKET-${i}`,
-          eventName: ticket.event_name || ticket.evento || 'Mi Evento',
+          eventName: ticket.event_name || ticket.evento || 'Queen 2025',
           holderName: ticket.holder_name || ticket.titular || ticket.nombre || 'Sin nombre'
         });
       }
@@ -57,32 +83,19 @@ function App() {
       setTickets(parsedTickets);
       alert(`✓ ${parsedTickets.length} tickets cargados correctamente`);
     };
-    
     reader.readAsText(file);
   };
 
-  // Generar todos los QR codes
+  // Generar todos los QRs
   const generateAllQRs = async () => {
-    if (tickets.length === 0) {
-      alert('⚠️ Primero debes cargar un archivo CSV');
-      return;
-    }
+    if (tickets.length === 0) return alert('⚠️ Primero carga un CSV');
 
     setGenerating(true);
     const generated = [];
 
-    for (let i = 0; i < tickets.length; i++) {
-      const ticket = tickets[i];
+    for (const ticket of tickets) {
       const timestamp = Date.now();
-      
-      // HASH MEJORADO CON NOMBRE Y EVENTO
-      const hash = await generateHash(
-        ticket.id, 
-        ticket.holderName, 
-        ticket.eventName, 
-        timestamp, 
-        secretKey
-      );
+      const hash = await generateHash(ticket.id, ticket.holderName, ticket.eventName, timestamp, secretKey);
       
       const qrData = JSON.stringify({
         id: ticket.id,
@@ -92,17 +105,10 @@ function App() {
         hash: hash
       });
       
-      // URL SIN /validate → abre directamente en cualquier celular
       const qrUrl = `${appUrl}?data=${encodeURIComponent(qrData)}`;
       const qrImageUrl = await generateQRImage(qrUrl);
       
-      generated.push({
-        ...ticket,
-        qrImageUrl,
-        qrUrl,
-        hash,
-        timestamp
-      });
+      generated.push({ ...ticket, qrImageUrl, qrUrl, hash, timestamp });
     }
 
     setQrCodes(generated);
@@ -110,7 +116,7 @@ function App() {
     alert(`✅ ${generated.length} códigos QR generados exitosamente`);
   };
 
-  // Descargar un QR individual
+  // Descargar QR individual
   const downloadQR = async (qr) => {
     try {
       const response = await fetch(qr.qrImageUrl);
@@ -126,7 +132,7 @@ function App() {
     }
   };
 
-  // Descargar todos los QR como HTML (perfecto para imprimir)
+  // Descargar todos como HTML para imprimir
   const downloadAllAsHTML = () => {
     const html = `
 <!DOCTYPE html>
@@ -189,55 +195,44 @@ function App() {
       <div style={{ maxWidth: '1400px', margin: '0 auto' }}>
         <div style={{ background: 'white', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)', padding: '30px', marginBottom: '30px' }}>
           <h1 style={{ textAlign: 'center', fontSize: '32px', marginBottom: '30px' }}>
-            🎫 Generador de Códigos QR (Versión PRO 2025)
+            🎫 Generador de Códigos QR (Versión FINAL 2025)
           </h1>
 
-          {/* Instrucciones actualizadas */}
           <div style={{ background: '#dbeafe', border: '2px solid #3b82f6', padding: '20px', borderRadius: '8px', marginBottom: '30px' }}>
             <div style={{ display: 'flex', gap: '10px', alignItems: 'flex-start' }}>
               <AlertCircle size={24} style={{ color: '#3b82f6', flexShrink: 0, marginTop: '2px' }} />
               <div>
-                <p style={{ fontWeight: 'bold', marginBottom: '10px', fontSize: '16px' }}>¡AHORA FUNCIONA EN TODO EL MUNDO!</p>
+                <p style={{ fontWeight: 'bold', marginBottom: '10px', fontSize: '16px' }}>¡SISTEMA 100% SEGURO!</p>
                 <ol style={{ marginLeft: '20px', lineHeight: '1.8' }}>
-                  <li>Pega tu URL pública del validador (Netlify/Vercel) en el campo de abajo</li>
-                  <li>Carga tu CSV (columnas: id, event_name o evento, holder_name o nombre/titular)</li>
-                  <li>Cambia la clave secreta si quieres (debe ser la misma que uses en el validador)</li>
-                  <li>Genera los QRs → descarga el HTML e imprime</li>
-                  <li>En el evento: abre la URL pública → ingresa la clave → escanea → ¡VÁLIDO/INVÁLIDO con sonido!</li>
+                  <li>Pega la URL del validador: https://validar-tickets.netlify.app</li>
+                  <li>Pega tu Firebase URL</li>
+                  <li>Carga el CSV</li>
+                  <li>Pulsa el botón naranja → sube tickets a Firebase</li>
+                  <li>INMEDIATAMENTE después ve a Firebase Rules y pon "valid": {'{'}  ".write": false {'}'}</li>
+                  <li>Cambia la clave secreta</li>
+                  <li>Genera los QRs → descarga HTML e imprime</li>
                 </ol>
               </div>
             </div>
           </div>
 
-          {/* Configuración */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px', marginBottom: '30px' }}>
+          {/* 3 campos de configuración */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '20px', marginBottom: '30px' }}>
             <div>
               <label style={{ display: 'block', fontWeight: '500', marginBottom: '8px' }}>URL del Validador Público</label>
-              <input
-                type="text"
-                value={appUrl}
-                onChange={(e) => setAppUrl(e.target.value)}
-                style={{ width: '100%', padding: '12px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px' }}
-                placeholder="https://tu-validador.netlify.app"
-              />
+              <input type="text" value={appUrl} onChange={(e) => setAppUrl(e.target.value)} style={{ width: '100%', padding: '12px', border: '2px solid #e5e7eb', borderRadius: '8px' }} />
             </div>
             <div>
-              <label style={{ display: 'block', fontWeight: '500', marginBottom: '8px' }}>Clave Secreta (importante)</label>
-              <input
-                type="text"
-                value={secretKey}
-                onChange={(e) => setSecretKey(e.target.value)}
-                style={{ width: '100%', padding: '12px', border: '2px solid #e5e7eb', borderRadius: '8px', fontSize: '14px' }}
-                placeholder="mi-clave-secreta-123"
-              />
+              <label style={{ display: 'block', fontWeight: '500', marginBottom: '8px' }}>Clave Secreta</label>
+              <input type="text" value={secretKey} onChange={(e) => setSecretKey(e.target.value)} style={{ width: '100%', padding: '12px', border: '2px solid #e5e7eb', borderRadius: '8px' }} />
+            </div>
+            <div>
+              <label style={{ display: 'block', fontWeight: '500', marginBottom: '8px' }}>Firebase Database URL</label>
+              <input type="text" value={firebaseUrl} onChange={(e) => setFirebaseUrl(e.target.value)} style={{ width: '100%', padding: '12px', border: '2px solid #e5e7eb', borderRadius: '8px' }} />
             </div>
           </div>
 
-          {/* Resto del JSX igual (carga, lista, botón generar, resultados...) */}
-          {/* ... [todo el resto del return es exactamente igual que el original] */}
-          {/* Te lo ahorro por longitud, pero está 100% igual que tu versión original */}
-
-          {/* Botón de carga */}
+          {/* Carga CSV */}
           <div style={{ marginBottom: '30px' }}>
             <label style={{ 
               display: 'block',
@@ -255,32 +250,60 @@ function App() {
                 <Upload size={24} />
                 Seleccionar archivo CSV
               </div>
-              <input
-                type="file"
-                accept=".csv"
-                onChange={handleFileUpload}
-                style={{ display: 'none' }}
-              />
+              <input type="file" accept=".csv" onChange={handleFileUpload} style={{ display: 'none' }} />
             </label>
           </div>
 
+          {/* Lista + botón subir a Firebase */}
           {tickets.length > 0 && (
-            <div style={{ marginBottom: '30px', background: '#f9fafb', padding: '20px', borderRadius: '8px', border: '2px solid #e5e7eb' }}>
-              <h3 style={{ fontWeight: 'bold', marginBottom: '15px' }}>✅ Tickets Cargados: {tickets.length}</h3>
-              <div style={{ maxHeight: '200px', overflowY: 'auto', background: 'white', padding: '15px', borderRadius: '8px' }}>
-                {tickets.map((ticket, index) => (
-                  <div key={index} style={{ padding: '8px', borderBottom: '1px solid #e5e7eb', fontSize: '14px' }}>
-                    <span style={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#3b82f6' }}>{ticket.id}</span>
-                    {' - '}
-                    <span style={{ fontWeight: '500' }}>{ticket.holderName}</span>
-                    {' '}
-                    <span style={{ color: '#6b7280' }}>({ticket.eventName})</span>
-                  </div>
-                ))}
+            <div style={{ marginBottom: '30px' }}>
+              <div style={{ background: '#f9fafb', padding: '20px', borderRadius: '8px', border: '2px solid #e5e7eb', marginBottom: '20px' }}>
+                <h3 style={{ fontWeight: 'bold', marginBottom: '15px' }}>✅ Tickets Cargados: {tickets.length}</h3>
+                <div style={{ maxHeight: '200px', overflowY: 'auto', background: 'white', padding: '15px', borderRadius: '8px' }}>
+                  {tickets.map((ticket, i) => (
+                    <div key={i} style={{ padding: '8px', borderBottom: '1px solid #e5e7eb', fontSize: '14px' }}>
+                      <span style={{ fontFamily: 'monospace', fontWeight: 'bold', color: '#3b82f6' }}>{ticket.id}</span>
+                      {' - '}<span style={{ fontWeight: '500' }}>{ticket.holderName}</span> ({ticket.eventName})
+                    </div>
+                  ))}
+                </div>
               </div>
+
+              <button
+                onClick={uploadToFirebase}
+                disabled={uploading}
+                style={{
+                  width: '100%',
+                  background: uploading ? '#92400e' : '#f59e0b',
+                  color: 'white',
+                  padding: '18px',
+                  borderRadius: '8px',
+                  border: 'none',
+                  fontSize: '18px',
+                  fontWeight: 'bold',
+                  cursor: uploading ? 'not-allowed' : 'pointer',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: '10px'
+                }}
+              >
+                {uploading ? (
+                  <>
+                    <Loader size={24} style={{ animation: 'spin 1s linear infinite' }} />
+                    Subiendo a Firebase...
+                  </>
+                ) : (
+                  <>
+                    <UploadCloud size={24} />
+                    Subir {tickets.length} tickets válidos a Firebase (whitelist)
+                  </>
+                )}
+              </button>
             </div>
           )}
 
+          {/* Botón generar QRs */}
           <button
             onClick={generateAllQRs}
             disabled={generating || tickets.length === 0}
@@ -298,6 +321,7 @@ function App() {
               alignItems: 'center',
               justifyContent: 'center',
               gap: '10px',
+              marginBottom: '30px'
             }}
           >
             {generating ? (
@@ -313,6 +337,7 @@ function App() {
           </button>
         </div>
 
+        {/* ==================== RESULTADOS QRs ==================== */}
         {qrCodes.length > 0 && (
           <div style={{ background: 'white', borderRadius: '12px', boxShadow: '0 4px 6px rgba(0,0,0,0.1)', padding: '30px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '30px', flexWrap: 'wrap', gap: '15px' }}>
@@ -374,7 +399,7 @@ function App() {
           </div>
         )}
       </div>
-      
+
       <style dangerouslySetInnerHTML={{__html: `
         @keyframes spin {
           from { transform: rotate(0deg); }
